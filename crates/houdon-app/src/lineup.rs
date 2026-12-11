@@ -91,6 +91,8 @@ type ImportedFile = (String, Result<Vec<u8>, String>);
 pub struct Lineup {
     items: Vec<Item>,
     initialized: bool,
+    thumbnails: Vec<TextureHandle>,
+    zoom_steps: i8,
     selection: usize,
     error: String,
     #[cfg(target_arch = "wasm32")]
@@ -284,96 +286,279 @@ impl Lineup {
                 self.import(ui.ctx(), name, data);
             }
         }
-        egui::CentralPanel::default_margins().show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.menu_button(tr.tr("lineup-add"), |ui| {
-                    for (i, (key, ..)) in PRESETS.iter().enumerate() {
-                        if ui.button(tr.tr(key)).clicked() {
-                            self.preset(ui.ctx(), tr, i);
-                            ui.close();
-                        }
-                    }
+        let narrow = ui.available_width() < 740.0;
+        if !narrow {
+            egui::Panel::right("lineup_tools")
+                .default_size(245.0)
+                .resizable(true)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.tools(ui, tr));
                 });
-                if ui.button(tr.tr("lineup-import")).clicked() {
-                    self.pick(ui.ctx());
+        }
+        egui::CentralPanel::default_margins().show(ui, |ui| {
+            if narrow {
+                ui.menu_button(tr.tr("lineup-tools"), |ui| {
+                    ui.set_width(245.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(ui.ctx().content_rect().height() * 0.6)
+                        .show(ui, |ui| self.tools(ui, tr));
+                });
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.heading(tr.tr("section-lineup"));
+                if ui
+                    .add_enabled(self.zoom_steps > -6, egui::Button::new("−"))
+                    .clicked()
+                {
+                    self.zoom_steps -= 1;
+                }
+                if ui
+                    .add_enabled(self.zoom_steps < 12, egui::Button::new("+"))
+                    .clicked()
+                {
+                    self.zoom_steps += 1;
+                }
+                if ui.button(tr.tr("lineup-fit")).clicked() {
+                    self.zoom_steps = 0;
                 }
             });
-            if !self.error.is_empty() {
-                ui.colored_label(Color32::LIGHT_RED, &self.error);
+            self.chart(ui, tr);
+        });
+    }
+
+    fn tools(&mut self, ui: &mut egui::Ui, tr: &Localizer) {
+        ui.heading(tr.tr("lineup-add"));
+        if self.thumbnails.is_empty() {
+            for (key, _, svg) in PRESETS {
+                if let Ok(image) = svg_image(svg) {
+                    self.thumbnails
+                        .push(ui.ctx().load_texture(*key, image, Default::default()));
+                }
             }
-            if let Some(item) = self.items.get_mut(self.selection) {
-                ui.horizontal_wrapped(|ui| {
-                    ui.text_edit_singleline(&mut item.name);
-                    ui.label(tr.tr("lineup-height"));
-                    ui.add(
-                        egui::DragValue::new(&mut item.height)
-                            .speed(0.1)
-                            .range(0.01..=1_000_000.0),
-                    );
-                    if let Shape::Model {
-                        model,
-                        angle,
-                        texture,
-                    } = &mut item.shape
-                    {
-                        ui.label(tr.tr("lineup-turn"));
-                        if ui.add(egui::DragValue::new(angle).suffix("°")).changed()
-                            && let Ok(image) = projection(model, *angle)
-                        {
-                            texture.set(image, Default::default());
-                        }
+        }
+        egui::Grid::new("lineup_library")
+            .num_columns(2)
+            .show(ui, |ui| {
+                for (index, (key, ..)) in PRESETS.iter().enumerate() {
+                    let name = tr.tr(key);
+                    let button = if let Some(texture) = self.thumbnails.get(index) {
+                        let size = texture.size_vec2();
+                        let icon =
+                            egui::Image::new((texture.id(), size * (24.0 / size.max_elem())));
+                        egui::Button::image_and_text(icon, name)
+                    } else {
+                        egui::Button::new(name)
+                    };
+                    if ui.add(button).clicked() {
+                        self.preset(ui.ctx(), tr, index);
                     }
-                });
+                    if index % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
+            });
+        if ui.button(tr.tr("lineup-import")).clicked() {
+            self.pick(ui.ctx());
+        }
+        if !self.error.is_empty() {
+            ui.colored_label(Color32::LIGHT_RED, &self.error);
+        }
+        ui.separator();
+        ui.heading(tr.tr("lineup-objects"));
+        for (index, item) in self.items.iter().enumerate() {
+            if ui
+                .selectable_label(
+                    index == self.selection,
+                    format!("{} · {} cm", item.name, item.height),
+                )
+                .clicked()
+            {
+                self.selection = index;
+            }
+        }
+        if let Some(item) = self.items.get_mut(self.selection) {
+            ui.separator();
+            ui.label(tr.tr("lineup-name"));
+            ui.text_edit_singleline(&mut item.name);
+            ui.horizontal(|ui| {
+                ui.label(tr.tr("lineup-height"));
+                ui.add(
+                    egui::DragValue::new(&mut item.height)
+                        .speed(0.1)
+                        .range(0.01..=1_000_000.0),
+                );
+            });
+            if let Shape::Model {
+                model,
+                angle,
+                texture,
+            } = &mut item.shape
+            {
+                ui.label(tr.tr("lineup-turn"));
+                if ui
+                    .add(egui::Slider::new(angle, -180.0..=180.0).suffix("°"))
+                    .changed()
+                    && let Ok(image) = projection(model, *angle)
+                {
+                    texture.set(image, Default::default());
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (offset, arrow) in [(-1, "←"), (1, "→")] {
+                    let next = self
+                        .selection
+                        .checked_add_signed(offset)
+                        .filter(|i| *i < self.items.len());
+                    if ui
+                        .add_enabled(next.is_some(), egui::Button::new(arrow))
+                        .clicked()
+                        && let Some(next) = next
+                    {
+                        self.items.swap(self.selection, next);
+                        self.selection = next;
+                    }
+                }
                 if ui.button(tr.tr("lineup-remove")).clicked() {
                     self.items.remove(self.selection);
                     self.selection = self.selection.min(self.items.len().saturating_sub(1));
                 }
-            }
-            ui.separator();
-            let available = ui.available_size();
-            let highest = self.items.iter().map(|i| i.height).fold(0.01, f32::max);
-            let scale = (available.y - 45.0).max(1.0) / highest;
-            egui::ScrollArea::horizontal().show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (index, item) in self.items.iter().enumerate() {
-                        let h = item.height * scale;
-                        let size = item.texture().size_vec2();
-                        let w = h * size.x / size.y;
-                        let (rect, response) = ui.allocate_exact_size(
-                            egui::vec2(w.max(105.0), available.y.max(1.0)),
-                            egui::Sense::click(),
-                        );
-                        let ground = rect.bottom() - 33.0;
-                        let image = egui::Rect::from_min_size(
-                            egui::pos2(rect.center().x - w / 2.0, ground - h),
-                            egui::vec2(w, h),
-                        );
-                        let painter = ui.painter_at(rect);
-                        painter.image(
-                            item.texture().id(),
-                            image,
-                            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                            Color32::WHITE,
-                        );
-                        let color = if index == self.selection {
-                            ui.visuals().selection.stroke.color
-                        } else {
-                            ui.visuals().text_color()
-                        };
-                        painter.hline(rect.x_range(), ground, egui::Stroke::new(1.0, color));
-                        painter.text(
-                            egui::pos2(rect.center().x, ground + 3.0),
-                            egui::Align2::CENTER_TOP,
-                            format!("{} · {} cm", item.name, item.height),
-                            egui::FontId::proportional(13.0),
-                            color,
-                        );
-                        if response.clicked() {
-                            self.selection = index;
-                        }
-                    }
-                });
             });
+        }
+    }
+
+    fn chart(&mut self, ui: &mut egui::Ui, tr: &Localizer) {
+        if self.items.is_empty() {
+            ui.label(tr.tr("lineup-empty"));
+            return;
+        }
+        let available = ui.available_size();
+        let highest = self.items.iter().map(|i| i.height).fold(0.01, f32::max);
+        let width_cm = |item: &Item| {
+            let s = item.texture().size_vec2();
+            item.height * s.x / s.y
+        };
+        let columns = |scale: f32| {
+            self.items
+                .iter()
+                .map(|i| (width_cm(i) * scale).max(85.0) + 12.0)
+                .sum::<f32>()
+        };
+        let mut hi = (available.y - 84.0).max(1.0) / highest;
+        let mut lo = 0.0;
+        // Keep labels selectable when the lineup is too long to fit even at minimum width.
+        if columns(0.0) < available.x - 58.0 {
+            for _ in 0..20 {
+                let mid = (lo + hi) * 0.5;
+                if columns(mid) > available.x - 58.0 {
+                    hi = mid
+                } else {
+                    lo = mid
+                }
+            }
+        }
+        let scale = hi * 1.35_f32.powi(i32::from(self.zoom_steps));
+        let height = (available.y - 16.0).max(highest * scale + 64.0).max(65.0);
+        let width = (available.x - 16.0).max(58.0 + columns(scale));
+        egui::ScrollArea::both().show(ui, |ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+            let p = ui.painter_at(rect);
+            let ground = rect.bottom() - 35.0;
+            let unit = 10.0_f32.powf((52.0 / scale).log10().floor());
+            let tick = [1.0, 2.0, 5.0, 10.0]
+                .into_iter()
+                .map(|n| n * unit)
+                .find(|s| s * scale >= 48.0)
+                .unwrap_or(unit * 10.0);
+            let mut y = ground;
+            let mut tick_index = 0;
+            while y >= rect.top() + 8.0 {
+                p.hline(
+                    rect.x_range(),
+                    y,
+                    egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+                );
+                p.text(
+                    egui::pos2(rect.left() + 2.0, y - 1.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("{} cm", (tick_index as f32 * tick * 100.0).round() / 100.0),
+                    egui::FontId::proportional(11.0),
+                    ui.visuals().weak_text_color(),
+                );
+                tick_index += 1;
+                y = ground - tick_index as f32 * tick * scale;
+            }
+            let mut left = rect.left() + 58.0;
+            let mut drop_x = None;
+            let mut centers = Vec::new();
+            for (i, item) in self.items.iter().enumerate() {
+                let w = width_cm(item) * scale;
+                let slot = w.max(85.0) + 12.0;
+                let center = left + slot * 0.5;
+                let h = item.height * scale;
+                let image = egui::Rect::from_min_size(
+                    egui::pos2(center - w / 2.0, ground - h),
+                    egui::vec2(w, h),
+                );
+                let hit = egui::Rect::from_min_max(
+                    egui::pos2(left, ground - h.max(20.0)),
+                    egui::pos2(left + slot, rect.bottom()),
+                );
+                centers.push(center);
+                let response = ui
+                    .interact(hit, ui.scope_id().with(i), egui::Sense::click_and_drag())
+                    .on_hover_cursor(egui::CursorIcon::Grab);
+                if response.drag_started() {
+                    self.selection = i;
+                }
+                if response.drag_stopped()
+                    && let Some(pos) = response.interact_pointer_pos()
+                {
+                    drop_x = Some((i, pos.x));
+                }
+                if response.clicked() {
+                    self.selection = i;
+                }
+                if i == self.selection || response.hovered() {
+                    p.rect_filled(
+                        hit,
+                        4.0,
+                        ui.visuals().selection.bg_fill.gamma_multiply(0.35),
+                    );
+                }
+                p.image(
+                    item.texture().id(),
+                    image,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+                let labels = p.with_clip_rect(hit.intersect(p.clip_rect()));
+                labels.text(
+                    egui::pos2(center, ground + 2.0),
+                    egui::Align2::CENTER_TOP,
+                    &item.name,
+                    egui::FontId::proportional(13.0),
+                    ui.visuals().text_color(),
+                );
+                labels.text(
+                    egui::pos2(center, ground + 17.0),
+                    egui::Align2::CENTER_TOP,
+                    format!("{} cm", item.height),
+                    egui::FontId::proportional(11.0),
+                    ui.visuals().weak_text_color(),
+                );
+                left += slot;
+            }
+            if let Some((from, x)) = drop_x
+                && let Some((to, _)) = centers
+                    .iter()
+                    .enumerate()
+                    .min_by(|(_, a), (_, b)| ((*a - x).abs()).total_cmp(&(*b - x).abs()))
+                && from != to
+            {
+                let item = self.items.remove(from);
+                self.items.insert(to, item);
+                self.selection = to;
+            }
         });
     }
 }
@@ -391,5 +576,55 @@ mod tests {
                 "{name}"
             );
         }
+    }
+    #[test]
+    fn adding_from_library_updates_chart_and_compact_view_keeps_controls() {
+        let ctx = egui::Context::default();
+        let tr = Localizer::new(houdon_i18n::Language::English);
+        let mut lineup = Lineup::default();
+        let mut frame = |width, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 700.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| lineup.ui(ui, &tr));
+            output.textures_delta.clear();
+            output
+        };
+        fn label(output: &egui::FullOutput, text: &str) -> egui::Pos2 {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == text => {
+                        Some(t.pos + t.galley.size() * 0.5)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {text}"))
+        }
+        frame(1100.0, vec![]);
+        let pos = label(&frame(1100.0, vec![]), "Tree");
+        for pressed in [true, false] {
+            frame(
+                1100.0,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+        label(&frame(1100.0, vec![]), "Tree · 600 cm");
+        label(&frame(420.0, vec![]), "Objects and settings");
+        assert_eq!(lineup.items.len(), 3);
     }
 }
