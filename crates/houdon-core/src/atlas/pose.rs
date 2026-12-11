@@ -419,7 +419,7 @@ fn bind(structure: &Structure) -> Binding {
         || (x > 0.208 && y < 0.855 && y > 0.66)
     {
         limb(WRIST)
-    } else if x > 0.196 && y < 1.11 && y >= 0.855 {
+    } else if x > 0.196 && (0.855..1.11).contains(&y) {
         limb(ELBOW)
     } else if x > 0.171 && y >= 1.11 {
         limb(SHOULDER)

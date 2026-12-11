@@ -99,6 +99,10 @@ impl Studio {
             }
         }
         ui.separator();
+        if ui.button(tr.tr("drape-title")).clicked() {
+            self.drapery.get_or_insert_with(Default::default);
+            ui.close();
+        }
         if ui.button(tr.tr("toolbar-open-model")).clicked() {
             self.pick_file(ui.ctx(), &tr.tr("model-file-type"), FileKind::Model);
             ui.close();

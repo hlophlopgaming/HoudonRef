@@ -366,3 +366,16 @@ png-file-type = Картинка PNG
 export-error = Не удалось сохранить картинку: { $reason }
 toolbar-presentation = Презентация
 toolbar-presentation-hint = Скрыть все панели и показать только вид (P). P или Esc возвращают их.
+
+drape-title = Драпировка
+drape-sphere = Шар
+drape-curtain = Занавес
+drape-table = Стол
+drape-check = Бордовая клетка
+drape-stripe = Морская полоска
+drape-twill = Индиго · саржа
+drape-pause = Зафиксировать
+drape-play = Продолжить
+drape-reset = Сбросить
+drape-bake = Добавить в сцену
+drape-refine = Уточнить складки (tinyNeDO)
