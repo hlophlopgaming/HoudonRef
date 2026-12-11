@@ -98,9 +98,19 @@ impl Item {
 #[cfg(target_arch = "wasm32")]
 type ImportedFile = (String, Result<Vec<u8>, String>);
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+enum ToolTab {
+    #[default]
+    Library,
+    Object,
+    Composition,
+}
+
 #[derive(Default)]
 pub struct Lineup {
     items: Vec<Item>,
+    tab: ToolTab,
+    compact_open: bool,
     initialized: bool,
     title: String,
     subtitle: String,
@@ -331,23 +341,23 @@ impl Lineup {
             }
         }
         let narrow = ui.available_width() < 740.0;
-        if !narrow {
+        if narrow {
+            let height = if self.compact_open {
+                (ui.available_height() * 0.42).clamp(80.0, 340.0)
+            } else {
+                45.0
+            };
+            egui::Panel::bottom("lineup_drawer")
+                .exact_size(height)
+                .show(ui, |ui| self.tools(ui, tr, true));
+        } else {
             egui::Panel::right("lineup_tools")
-                .default_size(245.0)
+                .default_size(320.0)
+                .size_range(280.0..=430.0)
                 .resizable(true)
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| self.tools(ui, tr));
-                });
+                .show(ui, |ui| self.tools(ui, tr, false));
         }
         egui::CentralPanel::default_margins().show(ui, |ui| {
-            if narrow {
-                ui.menu_button(tr.tr("lineup-tools"), |ui| {
-                    ui.set_width(245.0);
-                    egui::ScrollArea::vertical()
-                        .max_height(ui.ctx().content_rect().height() * 0.6)
-                        .show(ui, |ui| self.tools(ui, tr));
-                });
-            }
             ui.horizontal_wrapped(|ui| {
                 ui.heading(tr.tr("section-lineup"));
                 ui.menu_button(tr.tr("lineup-file"), |ui| {
@@ -359,7 +369,8 @@ impl Lineup {
                         self.save("lineup");
                         ui.close();
                     }
-                    ui.separator();
+                });
+                ui.menu_button(tr.tr("lineup-export"), |ui| {
                     for kind in ["PNG", "SVG", "ORA"] {
                         if ui
                             .add_enabled(!self.items.is_empty(), egui::Button::new(kind))
@@ -399,15 +410,56 @@ impl Lineup {
         });
     }
 
-    fn tools(&mut self, ui: &mut egui::Ui, tr: &Localizer) {
-        ui.collapsing(tr.tr("lineup-caption"), |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.title).hint_text(tr.tr("lineup-title")));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.subtitle).hint_text(tr.tr("lineup-subtitle")),
-            );
+    fn tools(&mut self, ui: &mut egui::Ui, tr: &Localizer, compact: bool) {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 7.0);
+        ui.horizontal(|ui| {
+            for (tab, key) in [
+                (ToolTab::Library, "lineup-library"),
+                (ToolTab::Object, "lineup-object"),
+                (ToolTab::Composition, "lineup-composition"),
+            ] {
+                let active = self.tab == tab && (!compact || self.compact_open);
+                if ui
+                    .add(
+                        egui::Button::selectable(active, tr.tr(key))
+                            .min_size(egui::vec2(0.0, 28.0)),
+                    )
+                    .clicked()
+                {
+                    self.tab = tab;
+                    self.compact_open = !active;
+                }
+            }
         });
+        if compact && !self.compact_open {
+            return;
+        }
         ui.separator();
-        ui.heading(tr.tr("lineup-add"));
+        egui::ScrollArea::vertical()
+            .id_salt(("lineup_panel", self.tab))
+            .show(ui, |ui| match self.tab {
+                ToolTab::Library => self.library(ui, tr),
+                ToolTab::Object => self.inspector(ui, tr),
+                ToolTab::Composition => {
+                    ui.label(tr.tr("lineup-title"));
+                    ui.text_edit_singleline(&mut self.title);
+                    ui.label(tr.tr("lineup-subtitle"));
+                    ui.text_edit_singleline(&mut self.subtitle);
+                }
+            });
+    }
+
+    fn library(&mut self, ui: &mut egui::Ui, tr: &Localizer) {
+        if ui
+            .add_sized(
+                [ui.available_width(), 32.0],
+                egui::Button::new(tr.tr("lineup-import")),
+            )
+            .clicked()
+        {
+            self.pick(ui.ctx(), false);
+        }
+        ui.add_space(3.0);
         if self.thumbnails.is_empty() {
             for (key, _, svg) in PRESETS {
                 if let Ok(image) = svg_image(svg) {
@@ -416,43 +468,63 @@ impl Lineup {
                 }
             }
         }
-        egui::Grid::new("lineup_library")
-            .num_columns(2)
-            .show(ui, |ui| {
-                for (index, (key, ..)) in PRESETS.iter().enumerate() {
-                    let name = tr.tr(key);
-                    let button = if let Some(texture) = self.thumbnails.get(index) {
-                        let size = texture.size_vec2();
-                        let icon =
-                            egui::Image::new((texture.id(), size * (24.0 / size.max_elem())));
-                        egui::Button::image_and_text(icon, name)
-                    } else {
-                        egui::Button::new(name)
-                    };
-                    if ui.add(button).clicked() {
-                        self.preset(ui.ctx(), tr, index);
+        let tile_width = ((ui.available_width() - 12.0) * 0.5).max(65.0);
+        for (group, indices) in [
+            ("lineup-people", &[0, 1, 2, 3][..]),
+            ("lineup-nature", &[8, 9, 12][..]),
+            ("lineup-props", &[4, 5, 6, 7, 10, 11][..]),
+        ] {
+            ui.add_space(3.0);
+            ui.strong(tr.tr(group));
+            egui::Grid::new(("lineup_library", group))
+                .num_columns(2)
+                .show(ui, |ui| {
+                    for (column, &index) in indices.iter().enumerate() {
+                        let (key, ..) = PRESETS[index];
+                        let name = tr.tr(key);
+                        let button = if let Some(texture) = self.thumbnails.get(index) {
+                            let size = texture.size_vec2();
+                            let icon =
+                                egui::Image::new((texture.id(), size * (29.0 / size.max_elem())));
+                            egui::Button::image_and_text(icon, name)
+                        } else {
+                            egui::Button::new(name)
+                        };
+                        if ui
+                            .add_sized([tile_width, 42.0], button)
+                            .on_hover_text(format!("{} cm", PRESETS[index].1))
+                            .clicked()
+                        {
+                            self.preset(ui.ctx(), tr, index);
+                        }
+                        if column % 2 == 1 {
+                            ui.end_row();
+                        }
                     }
-                    if index % 2 == 1 {
-                        ui.end_row();
-                    }
+                });
+        }
+    }
+
+    fn inspector(&mut self, ui: &mut egui::Ui, tr: &Localizer) {
+        let Some(selected) = self.items.get(self.selection) else {
+            if ui.button(tr.tr("lineup-add")).clicked() {
+                self.tab = ToolTab::Library;
+            }
+            return;
+        };
+        ui.label(tr.tr("lineup-objects"));
+        egui::ComboBox::from_id_salt("lineup_object_picker")
+            .width(ui.available_width() - 8.0)
+            .selected_text(format!("{} · {} cm", selected.name, selected.height))
+            .show_ui(ui, |ui| {
+                for (i, item) in self.items.iter().enumerate() {
+                    ui.selectable_value(
+                        &mut self.selection,
+                        i,
+                        format!("{} · {} cm", item.name, item.height),
+                    );
                 }
             });
-        if ui.button(tr.tr("lineup-import")).clicked() {
-            self.pick(ui.ctx(), false);
-        }
-        ui.separator();
-        ui.heading(tr.tr("lineup-objects"));
-        for (index, item) in self.items.iter().enumerate() {
-            if ui
-                .selectable_label(
-                    index == self.selection,
-                    format!("{} · {} cm", item.name, item.height),
-                )
-                .clicked()
-            {
-                self.selection = index;
-            }
-        }
         let front = self.items.iter().map(|i| i.style.depth).max().unwrap_or(0);
         let back = self.items.iter().map(|i| i.style.depth).min().unwrap_or(0);
         if let Some(item) = self.items.get_mut(self.selection) {
@@ -471,36 +543,40 @@ impl Lineup {
                 egui::TextEdit::singleline(&mut item.style.note).hint_text(tr.tr("lineup-note")),
             );
             if item.format == "svg" {
-                ui.collapsing(tr.tr("lineup-paint"), |ui| {
-                    let mut fill = item.style.fill.unwrap_or([203, 197, 237]);
-                    let mut changed = false;
-                    ui.horizontal(|ui| {
-                        ui.label(tr.tr("lineup-fill"));
-                        if ui.color_edit_button_srgb(&mut fill).changed() {
-                            item.style.fill = Some(fill);
-                            changed = true;
-                        }
-                        if ui.small_button(tr.tr("lineup-original")).clicked() {
-                            item.style.fill = None;
-                            changed = true;
+                egui::CollapsingHeader::new(tr.tr("lineup-paint"))
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        let mut fill = item.style.fill.unwrap_or([203, 197, 237]);
+                        let mut changed = false;
+                        ui.horizontal(|ui| {
+                            ui.label(tr.tr("lineup-fill"));
+                            if ui.color_edit_button_srgb(&mut fill).changed() {
+                                item.style.fill = Some(fill);
+                                changed = true;
+                            }
+                            if ui.small_button(tr.tr("lineup-original")).clicked() {
+                                item.style.fill = None;
+                                changed = true;
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(tr.tr("lineup-stroke"));
+                            changed |= ui.color_edit_button_srgb(&mut item.style.outline).changed();
+                        });
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut item.style.thickness, 0.0..=5.0)
+                                    .suffix("%")
+                                    .text(tr.tr("lineup-thickness")),
+                            )
+                            .changed();
+                        if changed && let Err(error) = item.repaint_svg() {
+                            self.error = error;
                         }
                     });
-                    ui.horizontal(|ui| {
-                        ui.label(tr.tr("lineup-stroke"));
-                        changed |= ui.color_edit_button_srgb(&mut item.style.outline).changed();
-                    });
-                    changed |= ui
-                        .add(
-                            egui::Slider::new(&mut item.style.thickness, 0.0..=5.0)
-                                .suffix("%")
-                                .text(tr.tr("lineup-thickness")),
-                        )
-                        .changed();
-                    if changed && let Err(error) = item.repaint_svg() {
-                        self.error = error;
-                    }
-                });
             }
+            ui.separator();
+            ui.strong(tr.tr("lineup-position"));
             ui.horizontal(|ui| {
                 ui.label(tr.tr("lineup-offset"));
                 ui.add(
@@ -636,6 +712,8 @@ impl Lineup {
                     movement = Some((i, response.drag_delta().x / scale));
                 }
                 if response.clicked() {
+                    self.tab = ToolTab::Object;
+                    self.compact_open = true;
                     self.selection = i;
                 }
                 if i == self.selection || response.hovered() {
@@ -652,6 +730,23 @@ impl Lineup {
                     Color32::WHITE,
                 );
                 let label_y = ground + captions[i].0 as f32 * 55.0;
+                let caption_rect = egui::Rect::from_center_size(
+                    egui::pos2(center, label_y + 22.0),
+                    egui::vec2(captions[i].1, 44.0),
+                );
+                if ui
+                    .interact(
+                        caption_rect,
+                        ui.scope_id().with(("caption", i)),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    self.selection = i;
+                    self.tab = ToolTab::Object;
+                    self.compact_open = true;
+                }
                 let labels = &p;
                 if i == self.selection {
                     labels.hline(
@@ -750,8 +845,38 @@ mod tests {
                 ],
             );
         }
-        label(&frame(1100.0, vec![]), "Tree · 600 cm");
-        label(&frame(420.0, vec![]), "Objects and settings");
+        let pos = label(&frame(1100.0, vec![]), "170 cm");
+        for pressed in [true, false] {
+            frame(
+                1100.0,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+        label(&frame(1100.0, vec![]), "Adult · 170 cm");
+        let pos = label(&frame(420.0, vec![]), "Composition");
+        for pressed in [true, false] {
+            frame(
+                420.0,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+        label(&frame(420.0, vec![]), "Project title");
         assert_eq!(lineup.items.len(), 3);
     }
 }
