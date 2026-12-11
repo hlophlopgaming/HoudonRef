@@ -15,13 +15,15 @@ pub enum Section {
     #[default]
     Studio,
     Atelier,
+    Lineup,
 }
 
 impl Section {
-    const ALL: [Self; 3] = [Self::Atlas, Self::Studio, Self::Atelier];
+    const ALL: [Self; 4] = [Self::Atlas, Self::Studio, Self::Lineup, Self::Atelier];
 
     fn message_id(self) -> &'static str {
         match self {
+            Self::Lineup => "section-lineup",
             Self::Atlas => "section-atlas",
             Self::Studio => "section-studio",
             Self::Atelier => "section-atelier",
@@ -85,6 +87,7 @@ pub struct HoudonApp {
     section: Section,
     studio: Studio,
     atlas: AtlasTab,
+    lineup: crate::lineup::Lineup,
     units: UnitSystem,
     figure_height: f32,
     anti_aliasing: bool,
@@ -151,6 +154,7 @@ impl HoudonApp {
             section: settings.section,
             studio,
             atlas: AtlasTab::default(),
+            lineup: Default::default(),
             units,
             figure_height,
             anti_aliasing: settings.anti_aliasing.unwrap_or(true),
@@ -254,7 +258,9 @@ impl HoudonApp {
 
 impl eframe::App for HoudonApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if let Some(height) = self.studio.poll_file_loads(ui.ctx(), &self.localizer) {
+        if self.section != Section::Lineup
+            && let Some(height) = self.studio.poll_file_loads(ui.ctx(), &self.localizer)
+        {
             self.figure_height = height;
         }
         if self.section == Section::Studio && self.quality.frame(ui.ctx().input(|i| i.unstable_dt))
@@ -297,6 +303,7 @@ impl eframe::App for HoudonApp {
                     self.section = Section::Studio;
                 }
             }
+            Section::Lineup => self.lineup.ui(ui, &self.localizer),
             Section::Atelier => coming_soon(ui, &self.localizer.tr("atelier-coming")),
         }
         if self.settings_open {

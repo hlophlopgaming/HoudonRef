@@ -4,6 +4,7 @@
 
 mod app;
 mod atlas;
+mod lineup;
 mod masks;
 mod matcaps;
 mod studio;
