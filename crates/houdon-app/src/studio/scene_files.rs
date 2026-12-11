@@ -435,7 +435,7 @@ pub(super) fn write_file(
 }
 
 #[cfg(target_arch = "wasm32")]
-mod web {
+pub(crate) mod web {
     use wasm_bindgen::{JsCast, JsValue};
     use web_sys::{Blob, Document, HtmlAnchorElement, HtmlInputElement, Url};
 
@@ -449,10 +449,7 @@ mod web {
 
     /// The files the artist picks. Picking a model allows several files,
     /// so an OBJ can come with its MTL and textures.
-    pub async fn pick(kind: FileKind) -> Result<Vec<FileResult>, JsValue> {
-        let document = document()?;
-        let input: HtmlInputElement = document.create_element("input")?.dyn_into()?;
-        input.set_type("file");
+    pub(super) async fn pick(kind: FileKind) -> Result<Vec<FileResult>, JsValue> {
         let model = matches!(kind, FileKind::Model);
         let companions: &[&str] = if model { COMPANION_EXTENSIONS } else { &[] };
         let accept: Vec<String> = kind
@@ -461,8 +458,21 @@ mod web {
             .chain(companions)
             .map(|e| format!(".{e}"))
             .collect();
-        input.set_accept(&accept.join(","));
-        input.set_multiple(model);
+        Ok(with_companions(
+            pick_bytes(&accept.join(","), model).await?,
+            kind,
+        ))
+    }
+
+    pub(crate) async fn pick_bytes(
+        accept: &str,
+        multiple: bool,
+    ) -> Result<Vec<(String, Result<Vec<u8>, String>)>, JsValue> {
+        let document = document()?;
+        let input: HtmlInputElement = document.create_element("input")?.dyn_into()?;
+        input.set_type("file");
+        input.set_accept(accept);
+        input.set_multiple(multiple);
         input.set_hidden(true);
         let body = document
             .body()
@@ -491,7 +501,7 @@ mod web {
                 read.push((file.name(), read_file(&file).await));
             }
         }
-        Ok(with_companions(read, kind))
+        Ok(read)
     }
 
     async fn read_file(file: &web_sys::File) -> Result<Vec<u8>, String> {

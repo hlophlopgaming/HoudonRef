@@ -28,7 +28,7 @@ mod lights;
 mod objects;
 mod pickers;
 mod presets;
-mod scene_files;
+pub(crate) mod scene_files;
 mod toolbar;
 mod viewport;
 mod widgets;
