@@ -362,3 +362,16 @@ png-file-type = PNG picture
 export-error = Could not save the picture: { $reason }
 toolbar-presentation = Presentation
 toolbar-presentation-hint = Hide every panel and show only the view (P). P or Esc brings them back.
+
+drape-title = Drapery
+drape-sphere = Sphere
+drape-curtain = Curtain
+drape-table = Table
+drape-check = Burgundy check
+drape-stripe = Nautical stripe
+drape-twill = Indigo twill
+drape-pause = Freeze
+drape-play = Resume
+drape-reset = Reset
+drape-bake = Add to scene
+drape-refine = Relax folds (tinyNeDO)

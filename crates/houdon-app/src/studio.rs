@@ -20,6 +20,7 @@ use crate::matcaps::{self, MatcapLibrary};
 mod builtins;
 mod camera;
 mod display;
+mod drapery;
 mod export;
 mod files;
 mod light_presets;
@@ -50,6 +51,7 @@ enum FrameTarget {
 
 pub struct Studio {
     scene: Scene,
+    drapery: Option<drapery::Drapery>,
     /// Original model files, kept for portable scene saves.
     sources: HashMap<ModelId, ModelAsset>,
     pending_frame: Option<FrameTarget>,
@@ -91,6 +93,7 @@ impl Studio {
     pub fn new() -> Self {
         let mut studio = Self {
             scene: Scene::new(),
+            drapery: None,
             sources: HashMap::new(),
             pending_frame: Some(FrameTarget::Scene),
             selected_light: None,
@@ -227,6 +230,7 @@ impl Studio {
             self.viewport(ui, tr);
         });
 
+        self.drapery_window(ui.ctx(), tr);
         for name in self.masks.poll() {
             if let Some((light, pending)) = self.pending_mask
                 && pending == name

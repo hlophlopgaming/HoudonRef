@@ -1,0 +1,14 @@
+tinyNeDO
+Copyright 2026 wrong-nebula
+
+This project is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Based on Neural Deformable Optimizer (NeDO) by Jingyu Zhou et al.
+https://zhoujingyu.com/nedo/
+https://github.com/zhojyu/nedo (Apache License 2.0)
+
+HoudonRef includes the upstream v3 FP32 weights from commit
+d191873e9884e951caafde9fc64914d63d9a00c0 of
+https://github.com/wrong-nebula/tinyNeDO .
+The Rust inference implementation adapts the packed v3 network for a
+regular cloth grid. The interactive cloth constraints are implemented separately.

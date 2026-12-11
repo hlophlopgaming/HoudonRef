@@ -54,6 +54,16 @@ Studio. An OBJ's `.mtl` materials and textures are read from beside it on
 the desktop; in the browser, pick or drop them together with the `.obj`.
 An OBJ without them opens in Clay, with a note naming the missing files.
 
+## Drapery studies
+
+Open **Studio → Add → Drapery**. Drop a cloth over a sphere or table, or study a pinned curtain.
+Drag the preview to orbit and switch between check, stripe and twill on the same folds.
+**Freeze** pauses the fixed-step CPU cloth simulation. **Relax folds (tinyNeDO)** runs
+a short Rust CPU inference pass with the upstream v3 weights and accepts refinements
+that reduce the elastic energy. **Add to scene** creates a textured mesh for lighting
+and saving with the rest of the Studio scene. The frozen mesh includes its UVs and texture.
+See [tinyNeDO attribution](assets/tinynedo/NOTICE).
+
 ## Saving Studio scenes
 
 In the Studio toolbar, use **Scene → Save scene** and **Scene → Open scene**,
