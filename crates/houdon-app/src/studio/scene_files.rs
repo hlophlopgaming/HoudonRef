@@ -379,7 +379,7 @@ pub(super) fn write_ron(bytes: &[u8], label: &str, file_name: &str) -> Result<()
 /// Saves `bytes` where the artist chooses in a save dialog, as a file
 /// ending in `.extension`. Cancelling the dialog is not an error.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn write_file(
+pub(crate) fn write_file(
     bytes: &[u8],
     label: &str,
     extension: &str,
@@ -425,7 +425,7 @@ pub(super) fn write_ron(bytes: &[u8], label: &str, file_name: &str) -> Result<()
 
 /// Downloads `bytes` as `file_name`.
 #[cfg(target_arch = "wasm32")]
-pub(super) fn write_file(
+pub(crate) fn write_file(
     bytes: &[u8],
     _label: &str,
     _extension: &str,

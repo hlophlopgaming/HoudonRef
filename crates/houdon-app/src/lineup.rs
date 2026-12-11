@@ -1,3 +1,6 @@
+mod appearance;
+mod exchange;
+use appearance::{Appearance, caption_rows, placement};
 use egui::{Color32, TextureHandle};
 use houdon_core::model::Model;
 use houdon_i18n::Localizer;
@@ -59,6 +62,11 @@ const PRESETS: &[(&str, f32, &[u8])] = &[
         650.0,
         include_bytes!("lineup_assets/house.svg"),
     ),
+    (
+        "lineup-palm",
+        800.0,
+        include_bytes!("lineup_assets/palm.svg"),
+    ),
 ];
 
 enum Shape {
@@ -74,6 +82,9 @@ struct Item {
     name: String,
     height: f32,
     shape: Shape,
+    style: Appearance,
+    format: String,
+    source: Vec<u8>,
 }
 
 impl Item {
@@ -91,6 +102,8 @@ type ImportedFile = (String, Result<Vec<u8>, String>);
 pub struct Lineup {
     items: Vec<Item>,
     initialized: bool,
+    title: String,
+    subtitle: String,
     thumbnails: Vec<TextureHandle>,
     zoom_steps: i8,
     selection: usize,
@@ -186,6 +199,9 @@ impl Lineup {
         let (key, height, data) = PRESETS[index];
         match svg_image(data) {
             Ok(image) => self.add(Item {
+                format: "svg".into(),
+                source: data.to_vec(),
+                style: Default::default(),
                 name: tr.tr(key),
                 height,
                 shape: Shape::Image(ctx.load_texture(key, image, Default::default())),
@@ -195,58 +211,81 @@ impl Lineup {
     }
 
     fn import(&mut self, ctx: &egui::Context, name: String, data: Result<Vec<u8>, String>) {
-        let result = data.and_then(|bytes| {
-            let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-            let (shape, height) = match ext.as_str() {
-                "glb" => {
-                    let model = Model::from_gltf_slice(&name, &bytes).map_err(|e| e.to_string())?;
-                    let image = projection(&model, 0.0)?;
-                    let height = (model.bounds.max.y - model.bounds.min.y) * 100.0;
-                    (
-                        Shape::Model {
-                            model: Box::new(model),
-                            angle: 0.0,
-                            texture: ctx.load_texture(&name, image, Default::default()),
-                        },
-                        height,
-                    )
-                }
-                "png" | "svg" => {
-                    let image = if ext == "svg" {
-                        svg_image(&bytes)?
-                    } else {
-                        let img =
-                            image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
-                                .map_err(|e| e.to_string())?
-                                .into_rgba8();
-                        egui::ColorImage::from_rgba_unmultiplied(
-                            [img.width() as usize, img.height() as usize],
-                            &img,
-                        )
-                    };
-                    (
-                        Shape::Image(ctx.load_texture(&name, image, Default::default())),
-                        100.0,
-                    )
-                }
-                _ => return Err("SVG / PNG / GLB".into()),
-            };
-            Ok(Item {
-                name,
-                height,
-                shape,
-            })
-        });
-        match result {
+        let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        if ext == "lineup" {
+            match data.and_then(|bytes| self.restore(ctx, &bytes)) {
+                Ok(()) => self.error.clear(),
+                Err(error) => self.error = error,
+            }
+            return;
+        }
+        match data.and_then(|bytes| Self::decode_item(ctx, name, ext, bytes, 0.0)) {
             Ok(item) => self.add(item),
-            Err(err) => self.error = err,
+            Err(error) => self.error = error,
         }
     }
 
+    fn decode_item(
+        ctx: &egui::Context,
+        name: String,
+        ext: String,
+        bytes: Vec<u8>,
+        angle: f32,
+    ) -> Result<Item, String> {
+        let (shape, height) = match ext.as_str() {
+            "glb" => {
+                let model = Model::from_gltf_slice(&name, &bytes).map_err(|e| e.to_string())?;
+                let image = projection(&model, angle)?;
+                let height = (model.bounds.max.y - model.bounds.min.y) * 100.0;
+                (
+                    Shape::Model {
+                        model: Box::new(model),
+                        angle,
+                        texture: ctx.load_texture(&name, image, Default::default()),
+                    },
+                    height,
+                )
+            }
+            "png" | "svg" => {
+                let image = if ext == "svg" {
+                    svg_image(&bytes)?
+                } else {
+                    let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+                        .map_err(|e| e.to_string())?
+                        .into_rgba8();
+                    egui::ColorImage::from_rgba_unmultiplied(
+                        [img.width() as usize, img.height() as usize],
+                        &img,
+                    )
+                };
+                (
+                    Shape::Image(ctx.load_texture(&name, image, Default::default())),
+                    100.0,
+                )
+            }
+            _ => return Err("SVG / PNG / GLB".into()),
+        };
+        Ok(Item {
+            style: Default::default(),
+            name,
+            height,
+            shape,
+            format: ext,
+            source: bytes,
+        })
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
-    fn pick(&mut self, ctx: &egui::Context) {
+    fn pick(&mut self, ctx: &egui::Context, project: bool) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Lineup", &["svg", "png", "glb"])
+            .add_filter(
+                "Lineup",
+                if project {
+                    &["lineup"][..]
+                } else {
+                    &["svg", "png", "glb"][..]
+                },
+            )
             .pick_file()
         {
             let name = path
@@ -259,11 +298,16 @@ impl Lineup {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn pick(&mut self, ctx: &egui::Context) {
+    fn pick(&mut self, ctx: &egui::Context, project: bool) {
         let pending = self.pending.clone();
         let ctx = ctx.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            match crate::studio::scene_files::web::pick_bytes(".svg,.png,.glb", true).await {
+            match crate::studio::scene_files::web::pick_bytes(
+                if project { ".lineup" } else { ".svg,.png,.glb" },
+                !project,
+            )
+            .await
+            {
                 Ok(files) => pending.borrow_mut().extend(files),
                 Err(err) => pending
                     .borrow_mut()
@@ -306,6 +350,26 @@ impl Lineup {
             }
             ui.horizontal_wrapped(|ui| {
                 ui.heading(tr.tr("section-lineup"));
+                ui.menu_button(tr.tr("lineup-file"), |ui| {
+                    if ui.button(tr.tr("lineup-open")).clicked() {
+                        self.pick(ui.ctx(), true);
+                        ui.close();
+                    }
+                    if ui.button(tr.tr("lineup-save")).clicked() {
+                        self.save("lineup");
+                        ui.close();
+                    }
+                    ui.separator();
+                    for kind in ["PNG", "SVG", "ORA"] {
+                        if ui
+                            .add_enabled(!self.items.is_empty(), egui::Button::new(kind))
+                            .clicked()
+                        {
+                            self.save(&kind.to_ascii_lowercase());
+                            ui.close();
+                        }
+                    }
+                });
                 if ui
                     .add_enabled(self.zoom_steps > -6, egui::Button::new("−"))
                     .clicked()
@@ -322,11 +386,27 @@ impl Lineup {
                     self.zoom_steps = 0;
                 }
             });
+            if !self.error.is_empty() {
+                ui.colored_label(ui.visuals().error_fg_color, &self.error);
+            }
+            if !self.title.is_empty() {
+                ui.heading(&self.title);
+            }
+            if !self.subtitle.is_empty() {
+                ui.weak(&self.subtitle);
+            }
             self.chart(ui, tr);
         });
     }
 
     fn tools(&mut self, ui: &mut egui::Ui, tr: &Localizer) {
+        ui.collapsing(tr.tr("lineup-caption"), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.title).hint_text(tr.tr("lineup-title")));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.subtitle).hint_text(tr.tr("lineup-subtitle")),
+            );
+        });
+        ui.separator();
         ui.heading(tr.tr("lineup-add"));
         if self.thumbnails.is_empty() {
             for (key, _, svg) in PRESETS {
@@ -358,10 +438,7 @@ impl Lineup {
                 }
             });
         if ui.button(tr.tr("lineup-import")).clicked() {
-            self.pick(ui.ctx());
-        }
-        if !self.error.is_empty() {
-            ui.colored_label(Color32::LIGHT_RED, &self.error);
+            self.pick(ui.ctx(), false);
         }
         ui.separator();
         ui.heading(tr.tr("lineup-objects"));
@@ -376,6 +453,8 @@ impl Lineup {
                 self.selection = index;
             }
         }
+        let front = self.items.iter().map(|i| i.style.depth).max().unwrap_or(0);
+        let back = self.items.iter().map(|i| i.style.depth).min().unwrap_or(0);
         if let Some(item) = self.items.get_mut(self.selection) {
             ui.separator();
             ui.label(tr.tr("lineup-name"));
@@ -387,6 +466,57 @@ impl Lineup {
                         .speed(0.1)
                         .range(0.01..=1_000_000.0),
                 );
+            });
+            ui.add(
+                egui::TextEdit::singleline(&mut item.style.note).hint_text(tr.tr("lineup-note")),
+            );
+            if item.format == "svg" {
+                ui.collapsing(tr.tr("lineup-paint"), |ui| {
+                    let mut fill = item.style.fill.unwrap_or([203, 197, 237]);
+                    let mut changed = false;
+                    ui.horizontal(|ui| {
+                        ui.label(tr.tr("lineup-fill"));
+                        if ui.color_edit_button_srgb(&mut fill).changed() {
+                            item.style.fill = Some(fill);
+                            changed = true;
+                        }
+                        if ui.small_button(tr.tr("lineup-original")).clicked() {
+                            item.style.fill = None;
+                            changed = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(tr.tr("lineup-stroke"));
+                        changed |= ui.color_edit_button_srgb(&mut item.style.outline).changed();
+                    });
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut item.style.thickness, 0.0..=5.0)
+                                .suffix("%")
+                                .text(tr.tr("lineup-thickness")),
+                        )
+                        .changed();
+                    if changed && let Err(error) = item.repaint_svg() {
+                        self.error = error;
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.label(tr.tr("lineup-offset"));
+                ui.add(
+                    egui::DragValue::new(&mut item.style.offset)
+                        .speed(0.5)
+                        .suffix(" cm")
+                        .range(-1000000.0..=1000000.0),
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr.tr("lineup-front")).clicked() {
+                    item.style.depth = front.saturating_add(1);
+                }
+                if ui.button(tr.tr("lineup-back")).clicked() {
+                    item.style.depth = back.saturating_sub(1);
+                }
             });
             if let Shape::Model {
                 model,
@@ -437,32 +567,24 @@ impl Lineup {
             let s = item.texture().size_vec2();
             item.height * s.x / s.y
         };
-        let columns = |scale: f32| {
-            self.items
-                .iter()
-                .map(|i| (width_cm(i) * scale).max(85.0) + 12.0)
-                .sum::<f32>()
-        };
-        let mut hi = (available.y - 84.0).max(1.0) / highest;
-        let mut lo = 0.0;
-        // Keep labels selectable when the lineup is too long to fit even at minimum width.
-        if columns(0.0) < available.x - 58.0 {
-            for _ in 0..20 {
-                let mid = (lo + hi) * 0.5;
-                if columns(mid) > available.x - 58.0 {
-                    hi = mid
-                } else {
-                    lo = mid
-                }
-            }
-        }
-        let scale = hi * 1.35_f32.powi(i32::from(self.zoom_steps));
-        let height = (available.y - 16.0).max(highest * scale + 64.0).max(65.0);
-        let width = (available.x - 16.0).max(58.0 + columns(scale));
+        let (slots, span) = placement(&self.items);
+        let scale = ((available.y - 105.0).max(1.0) / highest)
+            .min((available.x - 80.0).max(1.0) / span)
+            * 1.35_f32.powi(i32::from(self.zoom_steps));
+        let (captions, rows) = caption_rows(&self.items, &slots, scale, 8.0);
+        let footer = 55.0 * rows as f32;
+        let height = (available.y - 16.0).max(highest * scale + footer + 29.0);
+        let width = (available.x - 16.0).max(58.0 + span * scale);
         egui::ScrollArea::both().show(ui, |ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
             let p = ui.painter_at(rect);
-            let ground = rect.bottom() - 35.0;
+            p.rect_filled(rect, 6.0, ui.visuals().extreme_bg_color);
+            let ground = rect.bottom() - footer;
+            p.hline(
+                rect.x_range(),
+                ground,
+                egui::Stroke::new(1.5, ui.visuals().weak_text_color()),
+            );
             let unit = 10.0_f32.powf((52.0 / scale).log10().floor());
             let tick = [1.0, 2.0, 5.0, 10.0]
                 .into_iter()
@@ -487,12 +609,12 @@ impl Lineup {
                 tick_index += 1;
                 y = ground - tick_index as f32 * tick * scale;
             }
-            let mut left = rect.left() + 58.0;
-            let mut drop_x = None;
-            let mut centers = Vec::new();
-            for (i, item) in self.items.iter().enumerate() {
+            let mut movement = None;
+            for (i, x, slot) in slots {
+                let item = &self.items[i];
+                let left = rect.left() + 58.0 + x * scale;
                 let w = width_cm(item) * scale;
-                let slot = w.max(85.0) + 12.0;
+                let slot = slot * scale;
                 let center = left + slot * 0.5;
                 let h = item.height * scale;
                 let image = egui::Rect::from_min_size(
@@ -501,19 +623,17 @@ impl Lineup {
                 );
                 let hit = egui::Rect::from_min_max(
                     egui::pos2(left, ground - h.max(20.0)),
-                    egui::pos2(left + slot, rect.bottom()),
+                    egui::pos2(left + slot, ground + 1.0),
                 );
-                centers.push(center);
+
                 let response = ui
                     .interact(hit, ui.scope_id().with(i), egui::Sense::click_and_drag())
                     .on_hover_cursor(egui::CursorIcon::Grab);
                 if response.drag_started() {
                     self.selection = i;
                 }
-                if response.drag_stopped()
-                    && let Some(pos) = response.interact_pointer_pos()
-                {
-                    drop_x = Some((i, pos.x));
+                if response.dragged() {
+                    movement = Some((i, response.drag_delta().x / scale));
                 }
                 if response.clicked() {
                     self.selection = i;
@@ -531,33 +651,40 @@ impl Lineup {
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );
-                let labels = p.with_clip_rect(hit.intersect(p.clip_rect()));
+                let label_y = ground + captions[i].0 as f32 * 55.0;
+                let labels = &p;
+                if i == self.selection {
+                    labels.hline(
+                        center - 13.0..=center + 13.0,
+                        label_y,
+                        egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
+                    );
+                }
                 labels.text(
-                    egui::pos2(center, ground + 2.0),
+                    egui::pos2(center, label_y + 2.0),
                     egui::Align2::CENTER_TOP,
                     &item.name,
                     egui::FontId::proportional(13.0),
                     ui.visuals().text_color(),
                 );
                 labels.text(
-                    egui::pos2(center, ground + 17.0),
+                    egui::pos2(center, label_y + 17.0),
                     egui::Align2::CENTER_TOP,
                     format!("{} cm", item.height),
                     egui::FontId::proportional(11.0),
                     ui.visuals().weak_text_color(),
                 );
-                left += slot;
+                labels.text(
+                    egui::pos2(center, label_y + 31.0),
+                    egui::Align2::CENTER_TOP,
+                    &item.style.note,
+                    egui::FontId::proportional(11.0),
+                    ui.visuals().text_color(),
+                );
             }
-            if let Some((from, x)) = drop_x
-                && let Some((to, _)) = centers
-                    .iter()
-                    .enumerate()
-                    .min_by(|(_, a), (_, b)| ((*a - x).abs()).total_cmp(&(*b - x).abs()))
-                && from != to
-            {
-                let item = self.items.remove(from);
-                self.items.insert(to, item);
-                self.selection = to;
+            if let Some((i, dx)) = movement {
+                self.items[i].style.offset =
+                    (self.items[i].style.offset + dx).clamp(-1000000.0, 1000000.0);
             }
         });
     }
