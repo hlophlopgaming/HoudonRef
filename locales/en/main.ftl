@@ -431,7 +431,7 @@ lineup-keys = 1 / 2 / 3    Library / object / composition
     O / S    Open / save project
     P / V / R    Export PNG / SVG / ORA
     + / − / 0    Zoom in / out / fit all
-    [ / ]    Select previous / next object
+    { "[" } / ]    Select previous / next object
     Shift + [ / ]    Swap with previous / next
     ← / →    Move by 1 cm
     ↑ / ↓    Change height by 1 cm
