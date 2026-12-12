@@ -1,5 +1,6 @@
 mod appearance;
 mod exchange;
+mod shortcuts;
 use appearance::{Appearance, caption_rows, placement};
 use egui::{Color32, TextureHandle};
 use houdon_core::model::Model;
@@ -111,6 +112,9 @@ pub struct Lineup {
     items: Vec<Item>,
     tab: ToolTab,
     compact_open: bool,
+    help: bool,
+    preset_cursor: usize,
+    focus_field: Option<egui::Key>,
     initialized: bool,
     title: String,
     subtitle: String,
@@ -196,6 +200,14 @@ fn projection(model: &Model, degrees: f32) -> Result<egui::ColorImage, String> {
         [surface.width() as usize, surface.height() as usize],
         surface.data(),
     ))
+}
+
+fn focus_edit(request: &mut Option<egui::Key>, key: egui::Key, response: egui::Response) {
+    if *request == Some(key) {
+        response.request_focus();
+        response.scroll_to_me(None);
+        *request = None;
+    }
 }
 
 impl Lineup {
@@ -340,6 +352,13 @@ impl Lineup {
                 self.import(ui.ctx(), name, data);
             }
         }
+        self.shortcuts(ui.ctx(), tr);
+        egui::Window::new(tr.tr("lineup-shortcuts"))
+            .open(&mut self.help)
+            .vscroll(true)
+            .show(ui.ctx(), |ui| {
+                ui.label(tr.tr("lineup-keys"));
+            });
         let narrow = ui.available_width() < 740.0;
         if narrow {
             let height = if self.compact_open {
@@ -359,6 +378,13 @@ impl Lineup {
         }
         egui::CentralPanel::default_margins().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button("F1  ?")
+                    .on_hover_text(tr.tr("lineup-shortcuts"))
+                    .clicked()
+                {
+                    self.help = !self.help;
+                }
                 ui.heading(tr.tr("section-lineup"));
                 ui.menu_button(tr.tr("lineup-file"), |ui| {
                     if ui.button(tr.tr("lineup-open")).clicked() {
@@ -442,9 +468,17 @@ impl Lineup {
                 ToolTab::Object => self.inspector(ui, tr),
                 ToolTab::Composition => {
                     ui.label(tr.tr("lineup-title"));
-                    ui.text_edit_singleline(&mut self.title);
+                    focus_edit(
+                        &mut self.focus_field,
+                        egui::Key::T,
+                        ui.text_edit_singleline(&mut self.title),
+                    );
                     ui.label(tr.tr("lineup-subtitle"));
-                    ui.text_edit_singleline(&mut self.subtitle);
+                    focus_edit(
+                        &mut self.focus_field,
+                        egui::Key::Y,
+                        ui.text_edit_singleline(&mut self.subtitle),
+                    );
                 }
             });
     }
@@ -491,10 +525,14 @@ impl Lineup {
                             egui::Button::new(name)
                         };
                         if ui
-                            .add_sized([tile_width, 42.0], button)
+                            .add_sized(
+                                [tile_width, 42.0],
+                                button.selected(index == self.preset_cursor),
+                            )
                             .on_hover_text(format!("{} cm", PRESETS[index].1))
                             .clicked()
                         {
+                            self.preset_cursor = index;
                             self.preset(ui.ctx(), tr, index);
                         }
                         if column % 2 == 1 {
@@ -530,7 +568,11 @@ impl Lineup {
         if let Some(item) = self.items.get_mut(self.selection) {
             ui.separator();
             ui.label(tr.tr("lineup-name"));
-            ui.text_edit_singleline(&mut item.name);
+            focus_edit(
+                &mut self.focus_field,
+                egui::Key::N,
+                ui.text_edit_singleline(&mut item.name),
+            );
             ui.horizontal(|ui| {
                 ui.label(tr.tr("lineup-height"));
                 ui.add(
@@ -539,8 +581,13 @@ impl Lineup {
                         .range(0.01..=1_000_000.0),
                 );
             });
-            ui.add(
-                egui::TextEdit::singleline(&mut item.style.note).hint_text(tr.tr("lineup-note")),
+            focus_edit(
+                &mut self.focus_field,
+                egui::Key::M,
+                ui.add(
+                    egui::TextEdit::singleline(&mut item.style.note)
+                        .hint_text(tr.tr("lineup-note")),
+                ),
             );
             if item.format == "svg" {
                 egui::CollapsingHeader::new(tr.tr("lineup-paint"))
