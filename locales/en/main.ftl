@@ -423,3 +423,26 @@ lineup-position = Position and layers
 lineup-people = People
 lineup-nature = Nature
 lineup-props = Objects and buildings
+lineup-shortcuts = Lineup shortcuts
+lineup-keys = 1 / 2 / 3    Library / object / composition
+    Comma / period    Previous / next silhouette
+    A    Add highlighted silhouette
+    I    Import SVG, PNG or GLB
+    O / S    Open / save project
+    P / V / R    Export PNG / SVG / ORA
+    + / − / 0    Zoom in / out / fit all
+    { "[" } / ]    Select previous / next object
+    Shift + [ / ]    Swap with previous / next
+    ← / →    Move by 1 cm
+    ↑ / ↓    Change height by 1 cm
+    Q / E    Rotate GLB by 1°
+    Hold Shift with arrows or Q / E for tenfold steps
+    Page Up / Page Down    Bring to front / send to back
+    F / Shift + F    Cycle / reset SVG fill
+    B    Cycle SVG outline color
+    J / K    Thinner / thicker outline
+    N / M    Object name / caption
+    T / Y    Project title / subtitle
+    Delete    Remove selected object
+    Esc    Close help or collapse the bottom panel
+    Letter shortcuts use physical QWERTY positions.
